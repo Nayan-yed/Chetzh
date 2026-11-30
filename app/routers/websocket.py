@@ -2,12 +2,11 @@ import uuid
 
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import get_current_user_ws
 from app.crud.message import update_message_status
 from app.crud.room import is_room_member
-from app.database import get_db
+from app.database import AsyncSessionLocal
 from app.models.user import User
 from app.schemas.message import (
     WSError,
@@ -31,9 +30,11 @@ async def chat_websocket(
     websocket: WebSocket,
     room_id: uuid.UUID,
     current_user: User = Depends(get_current_user_ws),
-    db: AsyncSession = Depends(get_db),
 ):
-    if not await is_room_member(db, room_id, current_user.id):
+    # Room-membership check in a short-lived session - closed before we accept.
+    async with AsyncSessionLocal() as db:
+        allowed = await is_room_member(db, room_id, current_user.id)
+    if not allowed:
         await websocket.close(code=4403, reason="Not a member of this room")
         return
 
@@ -54,7 +55,7 @@ async def chat_websocket(
     try:
         while True:
             raw = await websocket.receive_text()
-            await _handle_incoming(raw, room_id=room_id, user=current_user, db=db, websocket=websocket)
+            await _handle_incoming(raw, room_id=room_id, user=current_user, websocket=websocket)
 
     except WebSocketDisconnect:
         pass
@@ -67,12 +68,16 @@ async def chat_websocket(
         )
 
 
-async def _handle_incoming(raw: str, *, room_id: uuid.UUID, user: User, db: AsyncSession, websocket: WebSocket) -> None:
+async def _handle_incoming(raw: str, *, room_id: uuid.UUID, user: User, websocket: WebSocket) -> None:
     """
     Parse and dispatch one incoming WebSocket frame. Every payload is a JSON
     object with a "type" field - we peek at it before validating against the
     specific schema so an unknown/malformed type gets a clean error back
     instead of the connection just dying.
+
+    No DB session is held across the receive_text() await above: each frame
+    that needs the database opens its own short-lived session and commits
+    before publishing to Redis.
     """
     import json
 
@@ -96,9 +101,13 @@ async def _handle_incoming(raw: str, *, room_id: uuid.UUID, user: User, db: Asyn
         except ValidationError:
             await websocket.send_text(WSError(detail="Invalid chat payload").model_dump_json())
             return
-        await send_chat_message(db, room_id=room_id, sender_id=user.id, content=incoming.content)
+        # Open a fresh session per frame; commit inside; then publish to Redis.
+        async with AsyncSessionLocal() as db:
+            await send_chat_message(db, room_id=room_id, sender_id=user.id, content=incoming.content)
+        # publish_to_room is called inside send_chat_message, after the commit in create_message.
 
     elif msg_type == "typing":
+        # Typing indicators are Redis-only; no DB session opened.
         try:
             incoming = WSIncomingTyping.model_validate(data)
         except ValidationError:
@@ -113,7 +122,9 @@ async def _handle_incoming(raw: str, *, room_id: uuid.UUID, user: User, db: Asyn
         except ValidationError:
             await websocket.send_text(WSError(detail="Invalid ack payload").model_dump_json())
             return
-        updated = await update_message_status(db, incoming.message_id, incoming.status)
+        # Short-lived session; commit happens inside update_message_status.
+        async with AsyncSessionLocal() as db:
+            updated = await update_message_status(db, incoming.message_id, incoming.status)
         if updated is not None:
             outgoing = WSOutgoingStatusUpdate(message_id=updated.id, status=updated.status)
             await publish_to_room(room_id, outgoing.model_dump_json())
