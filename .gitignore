@@ -6,4 +6,5 @@ __pycache__/
 node_modules/
 .next/
 loadtest_cache.json
+loadtest_cache*.json
 scripts/results/
