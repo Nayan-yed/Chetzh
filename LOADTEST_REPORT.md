@@ -102,6 +102,33 @@
 
 ---
 
+## Investigation of latency variance
+
+- **Mock-server control (`scripts/mock_server.py`, `:8002`, 6 runs of `100@5`):** All 6 runs were clean and flat (`p95 2.6–3.7 ms`, `p99 3.4–5.8 ms`, 0 lost).
+- **Instrumented real backend (`:8001`, 6 runs of `100@5`):** One bad run (Run 4, `p95 2831.6 ms`) logged `593` slow `db.commit()` calls (>200 ms) up to `5431.9 ms` (5.4 s), alongside `41` slow Redis publishes (max `1250.6 ms`) and `22` event-loop lag events (max `1059.0 ms`). The other 5 runs had `0–33` slow `db.commit()` calls (max `393.7 ms`).
+- **Postgres server-side logging (`log_checkpoints = on`, `log_min_duration_statement = 200`, 20 runs total):** Postgres logged **no** SQL statement over `200 ms` across all 20 runs (10 baseline + 10 `synchronous_commit = off`).
+- **`synchronous_commit = off` diagnostic (10 runs of `100@5`):** Did not eliminate the spikes — 5 of 10 runs still spiked (`547.5 ms`, `370.8 ms`, `2677.1 ms`, `6706.1 ms`, `1436.5 ms` p95), vs. 1 of 10 runs (`990.6 ms` p95) in the 10-run baseline.
+- **Conclusion:** The stalls sit outside Postgres query execution and WAL flush; the exact cause is not isolated, with the Windows/Docker Desktop host environment suspected.
+
+### `127.0.0.1` vs `localhost` Quick Test (`.env` `DATABASE_URL` and `REDIS_URL` set to `127.0.0.1`, 10 runs of `100@5`)
+
+| Run | p50 Delivery (ms) | p95 Delivery (ms) | p99 Delivery (ms) | Lost | Exit |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 35.8 | 89.2 | 272.1 | 0 | 0 |
+| 2 | 50.0 | 1108.7 | 1860.0 | 0 | 0 |
+| 3 | 79.8 | 1367.8 | 2569.2 | 0 | 0 |
+| 4 | 33.9 | 59.7 | 87.0 | 0 | 0 |
+| 5 | 30.6 | 135.6 | 449.1 | 0 | 0 |
+| 6 | 30.9 | 213.4 | 1394.8 | 0 | 0 |
+| 7 | 30.2 | 55.5 | 128.0 | 0 | 0 |
+| 8 | 29.6 | 57.4 | 91.8 | 0 | 0 |
+| 9 | 27.9 | 39.2 | 45.0 | 0 | 0 |
+| 10 | 28.1 | 44.7 | 59.0 | 0 | 0 |
+
+Changing `localhost` to `127.0.0.1` did not eliminate the latency spikes (2 of 10 runs still exceeded `1100 ms` p95).
+
+---
+
 ## Tests
 - `python -m pytest tests/ -v`: **8 passed** (7 existing tests + `test_ws_pool_regression`).
 - `test_ws_pool_regression` uses a temporary file-backed SQLite database (`tmp_path`) with `AsyncAdaptedQueuePool(pool_size=2, max_overflow=0, pool_timeout=3)` and opens 6 concurrent WebSocket connections held simultaneously behind a `threading.Barrier(6)`, verifying all 6 are accepted.
