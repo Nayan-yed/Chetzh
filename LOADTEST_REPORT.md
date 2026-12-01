@@ -49,6 +49,57 @@
 - At 200 and 400 connections (`--interval 1.0`, which offers 200–400 chat/s plus 200–400 read-ack/s = 400–800 DB writes/s), a single `uvicorn` worker on this machine saturated at ~110–212 delivered msg/s, so not all messages drained within the 10s `--drain` window.
 - Highest clean level at `--interval 1.0`: **100 concurrent WebSocket connections** (exit code 0).
 
+### Lower-Rate Follow-up Runs (`--interval 5`)
+
+| Command | Connected | Messages Sent / Delivered | Lost | p95 / p99 Delivery (ms) | Errors | Exit Code |
+|---|---:|---:|---:|---:|---|---:|
+| `--connections 100 --interval 5` | 100 / 100 | 2000 / 2000 | 0 | 1007.4 / 2862.0 | 0 | 0 |
+| `--connections 400 --interval 5 --drain 15` | 400 / 400 | 8000 / 7337 | 663 | 31614.6 / 42169.9 | 0 server errors, 0 unexpected closes | 1 |
+
+---
+
+## Controlled Experiment (Fixed Backend `:8001`, `voxbento` Stopped, 3 Runs Each)
+
+### Environment Note
+- Stopped all 7 `voxbento-*` Docker containers before running; only `chetzh-db-1` and `chetzh-redis-1` remained active in Docker.
+- Top host processes running alongside the test: `Antigravity`, `msedge`, `Code`, `com.docker.backend` / `Docker Desktop`, `language_server`, `dptf_helper`, `OneDrive.Sync.Service`, `explorer`.
+
+### Experiment A: Constant ~20 msg/s Offered, Varying Connections
+
+| Config | Run | Connected | Sent / Delivered (Lost) | p50 (ms) | p95 (ms) | p99 (ms) | Errors | Exit |
+|---|---:|---:|---:|---:|---:|---:|---|---:|
+| `--connections 20 --interval 1` | 1 | 20 / 20 | 400 / 400 (0) | 33.4 | 66.0 | 75.4 | 0 | 0 |
+| `--connections 20 --interval 1` | 2 | 20 / 20 | 400 / 400 (0) | 34.8 | 96.2 | 145.6 | 0 | 0 |
+| `--connections 20 --interval 1` | 3 | 20 / 20 | 400 / 400 (0) | 264.5 | 1434.4 | 1792.9 | 0 | 0 |
+| `--connections 50 --interval 2.5` | 1 | 50 / 50 | 1000 / 1000 (0) | 79.8 | 3583.4 | 5184.4 | 0 | 0 |
+| `--connections 50 --interval 2.5` | 2 | 50 / 50 | 1000 / 1000 (0) | 39.7 | 1524.9 | 2611.8 | 0 | 0 |
+| `--connections 50 --interval 2.5` | 3 | 50 / 50 | 1000 / 996 (4) | 4982.9 | 10900.5 | 12214.6 | 0 | 1 |
+| `--connections 100 --interval 5` | 1 | 100 / 100 | 2000 / 2000 (0) | 4134.4 | 13086.0 | 18036.8 | 0 | 0 |
+| `--connections 100 --interval 5` | 2 | 100 / 100 | 2000 / 2000 (0) | 1019.3 | 4113.6 | 5940.7 | 0 | 0 |
+| `--connections 100 --interval 5` | 3 | 100 / 100 | 2000 / 2000 (0) | 19.4 | 67.4 | 276.3 | 0 | 0 |
+| `--connections 200 --interval 10` | 1 | 200 / 200 | 4000 / 4000 (0) | 18.6 | 30.3 | 46.1 | 0 | 0 |
+| `--connections 200 --interval 10` | 2 | 200 / 200 | 4000 / 4000 (0) | 18.0 | 28.9 | 40.8 | 0 | 0 |
+| `--connections 200 --interval 10` | 3 | 200 / 200 | 4000 / 4000 (0) | 17.7 | 29.0 | 41.4 | 0 | 0 |
+
+### Experiment B: Constant 100 Connections, Varying Rate
+
+| Config | Run | Connected | Sent / Delivered (Lost) | p50 (ms) | p95 (ms) | p99 (ms) | Errors | Exit |
+|---|---:|---:|---:|---:|---:|---:|---|---:|
+| `--connections 100 --interval 10` (~10 msg/s) | 1 | 100 / 100 | 2000 / 2000 (0) | 21.5 | 36.3 | 59.1 | 0 | 0 |
+| `--connections 100 --interval 10` (~10 msg/s) | 2 | 100 / 100 | 2000 / 2000 (0) | 25.4 | 44.0 | 67.6 | 0 | 0 |
+| `--connections 100 --interval 10` (~10 msg/s) | 3 | 100 / 100 | 2000 / 2000 (0) | 26.4 | 42.2 | 56.7 | 0 | 0 |
+| `--connections 100 --interval 5` (~20 msg/s) | 1 | 100 / 100 | 2000 / 2000 (0) | 4134.4 | 13086.0 | 18036.8 | 0 | 0 |
+| `--connections 100 --interval 5` (~20 msg/s) | 2 | 100 / 100 | 2000 / 2000 (0) | 1019.3 | 4113.6 | 5940.7 | 0 | 0 |
+| `--connections 100 --interval 5` (~20 msg/s) | 3 | 100 / 100 | 2000 / 2000 (0) | 19.4 | 67.4 | 276.3 | 0 | 0 |
+| `--connections 100 --interval 2.5` (~40 msg/s) | 1 | 100 / 100 | 2000 / 2000 (0) | 146.3 | 2484.8 | 3599.0 | 0 | 0 |
+| `--connections 100 --interval 2.5` (~40 msg/s) | 2 | 100 / 100 | 2000 / 2000 (0) | 22.1 | 73.2 | 171.6 | 0 | 0 |
+| `--connections 100 --interval 2.5` (~40 msg/s) | 3 | 100 / 100 | 2000 / 2000 (0) | 22.7 | 246.3 | 631.6 | 0 | 0 |
+
+### Mid-Run Profiling (`--connections 100 --interval 10`, 10s sample)
+- `uvicorn` (`PID=23828`): **18.1% of 1 core** (`2.3%` across 8 logical cores; `1.81s` CPU in 10s).
+- `load_test.py` (`PID=22100`): **1.9% of 1 core** (`0.2%` across 8 logical cores; `0.19s` CPU in 10s).
+- `pg_stat_activity` (`datname = 'chat'`): `active: 1` (the `psql` query itself), `idle: 20` (`wait_event_type = Client`, `wait_event = ClientRead`).
+
 ---
 
 ## Tests
